@@ -119,8 +119,7 @@ def reget(links,node,foder='data'):
             fail.append(i)
     if(fail!=[]) and node>0:
 
-        reget(fail,node-1)
+        reget(fail, node - 1, foder=foder)
 #reget([linklist[0]],1)
 # # print(len(linklist))
 #url_to_file('https://racing.hkjc.com/racing/information/chinese/Horse/Horse.aspx?HorseId=HK_2019_D095&Option=3',debugprint=True,folder='data2')
-
