@@ -3,6 +3,7 @@ __pycache__/
 .coverage
 .pytest_cache/
 .venv/
+.ipv4-only/
 coverage.xml
 test-results.xml
 uat-output/
