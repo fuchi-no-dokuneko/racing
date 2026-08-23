@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 import re
@@ -60,6 +61,18 @@ class CollectionReport:
 def horse_id_from_url(url: str) -> str | None:
     match = re.search(r"HorseId=HK_([^&#]+)", url, flags=re.IGNORECASE)
     return match.group(1) if match else None
+
+
+def _record_date_to_iso(value: int) -> str:
+    text = str(value)
+    formats = ["%Y%m%d"] if len(text) == 8 and int(text[:4]) >= 1900 else []
+    formats.append("%d%m%Y" if len(text) >= 7 else "%d%m%y")
+    for format_string in formats:
+        try:
+            return datetime.strptime(text.zfill(8 if "%Y" in format_string else 6), format_string).date().isoformat()
+        except ValueError:
+            continue
+    raise ValueError(f"invalid parsed result date: {value}")
 
 
 def _parse_row(values: list[str]) -> list[int]:
@@ -159,7 +172,7 @@ def url_to_file(
     if result.usable and result.horse_id is not None:
         output_dir = Path(folder)
         output_dir.mkdir(parents=True, exist_ok=True)
-        source_date = str(int(result.records[0][1]))
+        source_date = _record_date_to_iso(int(result.records[0][1]))
         atomic_save_numpy(
             output_dir / f"{result.horse_id}.npy",
             result.records,

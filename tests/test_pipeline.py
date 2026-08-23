@@ -380,6 +380,7 @@ def test_run_collection_validates_maximum_and_iterates_dates_and_venues(monkeypa
         ("bad.bin", np.asarray([1]), {}, "extension"),
         ("bad.npy", np.asarray([1]), {"status": "failed"}, "only complete"),
         ("bad.npy", np.asarray([1]), {"source": ""}, "required"),
+        ("bad.npy", np.asarray([1]), {"source_date": "20240102"}, "YYYY-MM-DD"),
         ("bad.npy", [1], {}, "non-empty"),
     ],
 )
@@ -464,3 +465,26 @@ def test_dataset_skips_duplicate_and_invalid_races_with_custom_status_path(tmp_p
     assert any("No such file" in diagnostic for diagnostic in summary.diagnostics)
     assert any("duplicate race skipped" in diagnostic for diagnostic in summary.diagnostics)
     assert status_path.exists()
+
+
+def test_collection_summary_and_cli_venue_default(monkeypatch, tmp_path):
+    parsed = geturl.parse_race_html(race_html(), race_url())
+    success = geturl.RaceCollectionResult(parsed, output=tmp_path / "race.npy")
+    failure = geturl.RaceCollectionResult(parsed, diagnostics=("failed",))
+    assert geturl.collection_summary([success])["completion_status"] == "complete"
+    assert geturl.collection_summary([success, failure])["failed"] == 1
+    assert geturl.collection_summary([])["completion_status"] == "failed"
+
+    received_venues = []
+
+    def run(_date, _days, venues, **_kwargs):
+        received_venues.extend(venues)
+        return []
+
+    monkeypatch.setattr(geturl, "run_collection", run)
+    status = tmp_path / "status.json"
+    exit_code = geturl.main(["--start-date", "2024-01-02", "--venue", "HV", "--status-output", str(status)])
+
+    assert exit_code == 1
+    assert received_venues == ["HV"]
+    assert json.loads(status.read_text(encoding="utf-8"))["completion_status"] == "failed"

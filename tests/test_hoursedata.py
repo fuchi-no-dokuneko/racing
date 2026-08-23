@@ -2,6 +2,7 @@ from pathlib import Path
 import threading
 
 import numpy as np
+import pytest
 
 import hoursedata
 
@@ -106,6 +107,7 @@ def test_url_to_file_preserves_valid_extraction_and_writes_provenance(tmp_path):
     metadata = (tmp_path / "2024_A123.npy.json").read_text(encoding="utf-8")
     assert '"completion_status": "complete"' in metadata
     assert '"schema_version": "horse-results-v2"' in metadata
+    assert '"source_date": "2024-01-01"' in metadata
 
 
 def test_forced_navigation_failure_stops_at_bound_and_quits_every_driver(tmp_path):
@@ -213,6 +215,19 @@ def test_parser_preserves_overseas_and_missing_numeric_conventions():
 
     assert result.status == hoursedata.ParseStatus.SUCCESS
     assert result.records.tolist() == [[0, 20240101, 1200, 0, 0, 0, 0, 0]]
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [(20240101, "2024-01-01"), (1012024, "2024-01-01"), (10124, "2024-01-01")],
+)
+def test_parsed_result_dates_are_normalized(value, expected):
+    assert hoursedata._record_date_to_iso(value) == expected
+
+
+def test_invalid_parsed_result_date_is_rejected():
+    with pytest.raises(ValueError, match="invalid parsed result date"):
+        hoursedata._record_date_to_iso(999)
 
 
 def test_urlopen_fetch_path_and_debug_output(monkeypatch, tmp_path, capsys):

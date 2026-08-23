@@ -26,6 +26,14 @@ def _temporary_path(parent: Path, prefix: str) -> Path:
     return Path(name)
 
 
+def _fsync_directory(directory: Path) -> None:
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def atomic_save_numpy(
     target: str | Path,
     array: np.ndarray,
@@ -44,6 +52,10 @@ def atomic_save_numpy(
         raise OutputValidationError("only complete outputs may replace known-good data")
     if not source or not source_date or not schema_version:
         raise OutputValidationError("source, source_date, and schema_version are required")
+    try:
+        datetime.strptime(source_date, "%Y-%m-%d")
+    except ValueError as exc:
+        raise OutputValidationError("source_date must use YYYY-MM-DD") from exc
     if not isinstance(array, np.ndarray) or array.size == 0:
         raise OutputValidationError("output array must be non-empty")
 
@@ -74,6 +86,7 @@ def atomic_save_numpy(
             os.fsync(output.fileno())
         data_temp.replace(target)
         metadata_temp.replace(sidecar)
+        _fsync_directory(target.parent)
     finally:
         data_temp.unlink(missing_ok=True)
         metadata_temp.unlink(missing_ok=True)
@@ -91,6 +104,7 @@ def atomic_write_json(target: str | Path, payload: dict[str, Any]) -> Path:
             output.flush()
             os.fsync(output.fileno())
         temporary.replace(target)
+        _fsync_directory(target.parent)
     finally:
         temporary.unlink(missing_ok=True)
     return target

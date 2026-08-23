@@ -15,7 +15,7 @@ from bs4 import BeautifulSoup
 import numpy as np
 
 from hoursedata import CollectionReport, reget
-from pipeline_io import atomic_save_numpy
+from pipeline_io import atomic_save_numpy, atomic_write_json
 
 
 HKJC_ROOT = "https://racing.hkjc.com"
@@ -275,11 +275,31 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Collect bounded HKJC racing data")
     parser.add_argument("--start-date", required=True, help="YYYY-MM-DD")
     parser.add_argument("--days", type=int, default=1)
-    parser.add_argument("--venue", action="append", default=["ST"])
+    parser.add_argument("--venue", action="append")
     parser.add_argument("--max-races", type=int, default=8)
     parser.add_argument("--horse-folder", default="data3")
     parser.add_argument("--race-folder", default="race2")
+    parser.add_argument("--status-output", default="collection-status.json")
     return parser
+
+
+def collection_summary(results: list[RaceCollectionResult]) -> dict:
+    completed = sum(result.succeeded for result in results)
+    return {
+        "completion_status": "complete" if completed == len(results) and results else "failed",
+        "source_count": len(results),
+        "completed": completed,
+        "failed": len(results) - completed,
+        "results": [
+            {
+                "source": result.parse_result.source_url,
+                "status": result.parse_result.status.value,
+                "output": str(result.output) if result.output else None,
+                "diagnostics": list(result.diagnostics),
+            }
+            for result in results
+        ],
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -288,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
         results = run_collection(
             parse_date(args.start_date),
             args.days,
-            args.venue,
+            args.venue or ["ST"],
             horse_folder=args.horse_folder,
             race_folder=args.race_folder,
             max_races=args.max_races,
@@ -296,9 +316,10 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"invalid input: {exc}")
         return 2
+    atomic_write_json(args.status_output, collection_summary(results))
     failures = [result for result in results if not result.succeeded]
     print(f"completed={len(results) - len(failures)} failed={len(failures)}")
-    return 1 if failures else 0
+    return 1 if failures or not results else 0
 
 
 if __name__ == "__main__":
