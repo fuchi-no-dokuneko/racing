@@ -1,2 +1,2 @@
-繁體中文：補齊真實瀏覽器、模型、95% 覆蓋率及每日 UAT 驗證；測試後再整理診斷與操作文件。
-English: Add real-browser, model, 95% coverage, and daily UAT verification; refine diagnostics and operating docs after tests.
+繁體中文：加入真實 HTML、瀏覽器及模型測試，證明 95% 覆蓋率；完成 UAT 綁定、截圖、清理及操作文件。
+English: Add real HTML, browser, and model tests proving 95% coverage; finish UAT bindings, screenshots, cleanup, and operating docs.
