@@ -13,6 +13,8 @@ from urllib.request import urlopen
 from bs4 import BeautifulSoup
 import numpy as np
 
+from pipeline_io import atomic_save_numpy
+
 
 HORSE_COLUMNS = 8
 MIN_SOURCE_COLUMNS = 17
@@ -155,7 +157,15 @@ def url_to_file(
     if result.usable and result.horse_id is not None:
         output_dir = Path(folder)
         output_dir.mkdir(parents=True, exist_ok=True)
-        np.save(output_dir / result.horse_id, result.records)
+        source_date = str(int(result.records[0][1]))
+        atomic_save_numpy(
+            output_dir / f"{result.horse_id}.npy",
+            result.records,
+            source=url,
+            source_date=source_date,
+            schema_version="horse-results-v2",
+            details={"parse_status": result.status.value, "diagnostics": list(result.diagnostics)},
+        )
     return result
 
 
