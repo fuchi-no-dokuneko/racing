@@ -1,0 +1,2 @@
+繁體中文：補齊真實瀏覽器、模型、覆蓋率及每日 UAT 驗證；MVP 後加入原子輸出與完整診斷。
+English: Add real-browser, model, coverage, and daily UAT verification; add atomic outputs and complete diagnostics after all MVPs.

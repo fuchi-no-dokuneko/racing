@@ -1,125 +1,250 @@
+"""Horse-result collection with explicit parsing and browser ownership."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+import re
+import threading
+from typing import Callable, Iterable
 from urllib.request import urlopen
+
 from bs4 import BeautifulSoup
 import numpy as np
-import copy
-from urllib.request import urlopen
-from tabulate import tabulate
-from selenium import webdriver
-from selenium.webdriver.common.keys import Keys
-from prettytable import PrettyTable
-# from selenium import webdriver
-# from webdriver_manager.chrome import ChromeDriverManager
-# from selenium.webdriver.chrome.service import Service
-import pickle
-import time
-import pickle
-import os
-from selenium.webdriver.chrome.options import Options
-import numpy as np
-# # Use the `install()` method to set `executabe_path` in a new `Service` instance:
-# service = Service(executable_path=ChromeDriverManager().install())
-#
-# # Pass in the `Service` instance with the `service` keyword:
-# driver = webdriver.Chrome(service=service)
-linklist=['https://racing.hkjc.com/racing/information/chinese/Horse/Horse.aspx?HorseId=HK_2019_D205','https://racing.hkjc.com/racing/information/Chinese/Horse/Horse.aspx?HorseId=HK_2020_E025&Option=1','https://racing.hkjc.com/racing/information/Chinese/Horse/Horse.aspx?HorseId=HK_2019_D491','https://racing.hkjc.com/racing/information/Chinese/Horse/Horse.aspx?HorseId=HK_2020_E147','https://racing.hkjc.com/racing/information/Chinese/Horse/Horse.aspx?HorseId=HK_2019_D121','https://racing.hkjc.com/racing/information/Chinese/Horse/Horse.aspx?HorseId=HK_2019_D113','https://racing.hkjc.com/racing/information/Chinese/Horse/Horse.aspx?HorseId=HK_2020_E123']
 
 
-import sys
-import traceback
+HORSE_COLUMNS = 8
+MIN_SOURCE_COLUMNS = 17
 
 
+class ParseStatus(str, Enum):
+    SUCCESS = "success"
+    PARTIAL = "partial"
+    SKIPPED = "skipped"
+    MISSING_HORSE_ID = "missing_horse_id"
+    MISSING_RESULTS_TABLE = "missing_results_table"
+    EMPTY_RESULTS = "empty_results"
+    MALFORMED_ROWS = "malformed_rows"
+    FETCH_FAILED = "fetch_failed"
+    CANCELLED = "cancelled"
 
 
-def url_to_file(url, driver=None,debugprint=False,folder='data'):
-    #get hourse URL and save it in folder
-    pos1 = url.find('_', 1)
-    id = url[pos1 + 1:pos1 + 10]
+@dataclass(frozen=True)
+class HorseParseResult:
+    status: ParseStatus
+    horse_id: str | None
+    records: np.ndarray = field(
+        default_factory=lambda: np.empty((0, HORSE_COLUMNS), dtype=int)
+    )
+    diagnostics: tuple[str, ...] = ()
 
-    if driver is None:
-        f = BeautifulSoup(urlopen(url).read())
-
-    else:
-        driver.get(url)
-        time.sleep(4)
-        print(f"read {url} from Chrome")
-        f = BeautifulSoup(driver.page_source)
-
+    @property
+    def usable(self) -> bool:
+        return self.status in {ParseStatus.SUCCESS, ParseStatus.PARTIAL}
 
 
+@dataclass(frozen=True)
+class CollectionReport:
+    results: dict[str, HorseParseResult]
+    attempts: dict[str, int]
 
-    #print(driver.page_source)
-    #f = BeautifulSoup(urlopen(url).read())
-
-    if debugprint:
-        print(f.prettify())
-    tname = id
-    print(f"    read {tname}Web")
+    @property
+    def succeeded(self) -> bool:
+        allowed = {ParseStatus.SUCCESS, ParseStatus.PARTIAL, ParseStatus.SKIPPED}
+        return all(result.status in allowed for result in self.results.values())
 
 
-    mtabel = f.find(text='馬場/跑道/').find_parent().find_parent().find_parent().find_all("tr")
+def horse_id_from_url(url: str) -> str | None:
+    match = re.search(r"HorseId=HK_([^&#]+)", url, flags=re.IGNORECASE)
+    return match.group(1) if match else None
 
-    data = []
-    for i in mtabel:
-        row = []
-        if '馬季'  not in  str(i) and '途程'  not in  str(i):
-            for d in i.find_all('td'):
-                if d.text.strip()  not in '':
-                    row.append(d.text.strip())
-            data.append(copy.deepcopy(row))
-    if debugprint:
-        print(tabulate(data))
-    print(len(data),len(data[0]))
-    result=np.zeros((len(data),8),dtype=int)
-    data = [x for x in data if x != []]
 
-    for i in range(len(data)):
+def _parse_row(values: list[str]) -> list[int]:
+    if len(values) < MIN_SOURCE_COLUMNS:
+        raise ValueError(f"expected at least {MIN_SOURCE_COLUMNS} columns, got {len(values)}")
 
-        result[i][0]= 0 if '海外' in str(data[i][0]) or '此季' in str(data[i][0]) else int(data[i][0])
-        result[i][1]=str(data[i][2]).replace('/','')
-        result[i][2]= int(data[i][4])
-        result[i][3]='好' in str(data[i][5])
-        result[i][4] = '快' in str(data[i][5])
+    required = (values[0], values[2], values[4], values[5], values[13], values[15], values[16])
+    if any(value == "" for value in required):
+        raise ValueError("required column is empty")
 
-        result[i][5] = 0 if '--' in str(data[i][13]) else int(data[i][13])
-        result[i][6] = 0 if '--' in str(data[i][16]) else int(data[i][16])
-        result[i][7] = 0 if '--' in (str(data[i][15]).replace('.','')) else (str(data[i][15]).replace('.',''))
-    print(result[0,0])
-    np.save(f"{folder}/{id}",result)
+    return [
+        0 if "海外" in values[0] or "此季" in values[0] else int(values[0]),
+        int(values[2].replace("/", "")),
+        int(values[4]),
+        int("好" in values[5]),
+        int("快" in values[5]),
+        0 if values[13] == "--" else int(values[13]),
+        0 if values[16] == "--" else int(values[16]),
+        0 if values[15].replace(".", "") == "--" else int(values[15].replace(".", "")),
+    ]
 
-def reget(links,node,foder='data'):
-    # get a list of hourse link call url_to_file by recursing number of node
-    # use recurse in case of error
-    option=Options()
-    option.headless=True
-    driver = webdriver.Chrome(options=option)
-    filelist = os.listdir(foder)
-    print("R start---------------------------------------------------------------------------------------------------------")
-    fail=[]
-    for i in links:
+
+def parse_horse_html(html: str | bytes, source_url: str) -> HorseParseResult:
+    """Parse a captured horse page without any Selenium dependency."""
+    horse_id = horse_id_from_url(source_url)
+    if horse_id is None:
+        return HorseParseResult(
+            ParseStatus.MISSING_HORSE_ID,
+            None,
+            diagnostics=("source URL has no HorseId=HK_ identifier",),
+        )
+
+    soup = BeautifulSoup(html, "html.parser")
+    anchor = soup.find(string=lambda value: value is not None and "馬場/跑道/" in value)
+    table = anchor.find_parent("table") if anchor is not None else None
+    if table is None:
+        return HorseParseResult(
+            ParseStatus.MISSING_RESULTS_TABLE,
+            horse_id,
+            diagnostics=("results-table anchor '馬場/跑道/' was not found",),
+        )
+
+    records: list[list[int]] = []
+    diagnostics: list[str] = []
+    candidate_count = 0
+    for row_number, row in enumerate(table.find_all("tr"), start=1):
+        cells = [cell.get_text(strip=True) for cell in row.find_all("td")]
+        if not cells or "馬季" in cells or "途程" in cells:
+            continue
+        candidate_count += 1
         try:
-            #print(i)
-            pos1=i.find('_',1)
-            id=i[pos1+1:pos1+10]
-            if f"{id}.npy" in filelist:
-                print(f"{id} in file already --skiping")
-                continue
-            url_to_file(i,driver=driver,folder=foder)
-        except Exception as e  :
-            print('fail hourse')
-            print(e)
-            error_class = e.__class__.__name__  # 取得錯誤類型
-            detail = e.args[0]  # 取得詳細內容
-            cl, exc, tb = sys.exc_info()  # 取得Call Stack
-            lastCallStack = traceback.extract_tb(tb)[-1]  # 取得Call Stack的最後一筆資料
-            fileName = lastCallStack[0]  # 取得發生的檔案名稱
-            lineNum = lastCallStack[1]  # 取得發生的行號
-            funcName = lastCallStack[2]  # 取得發生的函數名稱
-            errMsg = "File \"{}\", line {}, in {}: [{}] {}".format(fileName, lineNum, funcName, error_class, detail)
-            print(errMsg)
-            fail.append(i)
-    if(fail!=[]) and node>0:
+            records.append(_parse_row(cells))
+        except (TypeError, ValueError, IndexError) as exc:
+            diagnostics.append(f"row {row_number}: {exc}")
 
-        reget(fail, node - 1, foder=foder)
-#reget([linklist[0]],1)
-# # print(len(linklist))
-#url_to_file('https://racing.hkjc.com/racing/information/chinese/Horse/Horse.aspx?HorseId=HK_2019_D095&Option=3',debugprint=True,folder='data2')
+    if not records:
+        status = ParseStatus.MALFORMED_ROWS if candidate_count else ParseStatus.EMPTY_RESULTS
+        message = "no valid result rows" if candidate_count else "results table contains no data rows"
+        return HorseParseResult(status, horse_id, diagnostics=tuple(diagnostics or [message]))
+
+    status = ParseStatus.PARTIAL if diagnostics else ParseStatus.SUCCESS
+    return HorseParseResult(
+        status,
+        horse_id,
+        records=np.asarray(records, dtype=int),
+        diagnostics=tuple(diagnostics),
+    )
+
+
+def url_to_file(
+    url: str,
+    driver=None,
+    debugprint: bool = False,
+    folder: str = "data",
+    fetch_timeout: float = 30,
+) -> HorseParseResult:
+    """Fetch, parse, and save one horse result file when parsing succeeds."""
+    try:
+        if driver is None:
+            with urlopen(url, timeout=fetch_timeout) as response:
+                html = response.read()
+        else:
+            driver.get(url)
+            html = driver.page_source
+    except Exception as exc:
+        return HorseParseResult(
+            ParseStatus.FETCH_FAILED,
+            horse_id_from_url(url),
+            diagnostics=(f"{type(exc).__name__}: {exc}",),
+        )
+
+    result = parse_horse_html(html, url)
+    if debugprint:
+        print(BeautifulSoup(html, "html.parser").prettify())
+    if result.usable and result.horse_id is not None:
+        output_dir = Path(folder)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        np.save(output_dir / result.horse_id, result.records)
+    return result
+
+
+def _chrome_driver():
+    from selenium import webdriver
+    from selenium.webdriver.chrome.options import Options
+
+    options = Options()
+    options.add_argument("--headless=new")
+    return webdriver.Chrome(options=options)
+
+
+def reget(
+    links: Iterable[str],
+    node: int,
+    foder: str = "data",
+    *,
+    driver_factory: Callable[[], object] = _chrome_driver,
+    page_load_timeout: float = 30,
+    cancel_event: threading.Event | None = None,
+) -> CollectionReport:
+    """Collect URLs with at most ``node`` retries and no leaked owned driver."""
+    if node < 0:
+        raise ValueError("retry count must be non-negative")
+    if page_load_timeout <= 0:
+        raise ValueError("page-load timeout must be positive")
+
+    output_dir = Path(foder)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    unique_links = list(dict.fromkeys(links))
+    pending = list(unique_links)
+    results: dict[str, HorseParseResult] = {}
+    attempts = {url: 0 for url in unique_links}
+
+    for attempt in range(node + 1):
+        if not pending:
+            break
+        if cancel_event is not None and cancel_event.is_set():
+            for url in pending:
+                results[url] = HorseParseResult(
+                    ParseStatus.CANCELLED,
+                    horse_id_from_url(url),
+                    diagnostics=("collection cancelled before browser start",),
+                )
+            break
+
+        driver = None
+        next_pending: list[str] = []
+        try:
+            driver = driver_factory()
+            if hasattr(driver, "set_page_load_timeout"):
+                driver.set_page_load_timeout(page_load_timeout)
+            for url in pending:
+                horse_id = horse_id_from_url(url)
+                if horse_id and (output_dir / f"{horse_id}.npy").exists():
+                    results[url] = HorseParseResult(ParseStatus.SKIPPED, horse_id)
+                    continue
+                if cancel_event is not None and cancel_event.is_set():
+                    results[url] = HorseParseResult(
+                        ParseStatus.CANCELLED,
+                        horse_id,
+                        diagnostics=("collection cancelled",),
+                    )
+                    continue
+                attempts[url] += 1
+                result = url_to_file(url, driver=driver, folder=str(output_dir))
+                results[url] = result
+                if not result.usable and attempt < node:
+                    next_pending.append(url)
+        except Exception as exc:
+            for url in pending:
+                if url not in results or not results[url].usable:
+                    attempts[url] += int(attempts[url] == 0)
+                    results[url] = HorseParseResult(
+                        ParseStatus.FETCH_FAILED,
+                        horse_id_from_url(url),
+                        diagnostics=(f"driver failure: {type(exc).__name__}: {exc}",),
+                    )
+                    if attempt < node:
+                        next_pending.append(url)
+        finally:
+            if driver is not None:
+                driver.quit()
+        pending = list(dict.fromkeys(next_pending))
+
+    return CollectionReport(results=results, attempts=attempts)
+
+
+linklist = [
+    "https://racing.hkjc.com/racing/information/chinese/Horse/Horse.aspx?HorseId=HK_2019_D205",
+    "https://racing.hkjc.com/racing/information/Chinese/Horse/Horse.aspx?HorseId=HK_2020_E025&Option=1",
+]
