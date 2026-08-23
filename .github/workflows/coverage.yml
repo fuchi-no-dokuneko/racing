@@ -30,7 +30,7 @@ jobs:
         run: python scripts/verify_coverage_scope.py
       - name: Run real unit and integration coverage
         run: |
-          python -m pytest -m "not browser and not live" --cov --cov-report=term-missing --cov-report=xml:coverage.xml --junitxml=test-results.xml
+          python -m pytest -m "not live" --cov --cov-report=term-missing --cov-report=xml:coverage.xml --junitxml=test-results.xml
           test -s coverage.xml
           test -s test-results.xml
       - name: Upload test evidence

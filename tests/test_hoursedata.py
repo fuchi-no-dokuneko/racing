@@ -183,3 +183,112 @@ def test_invalid_retry_and_timeout_checks_survive_optimized_python(tmp_path):
         assert str(exc) == "page-load timeout must be positive"
     else:
         raise AssertionError("zero timeout was accepted")
+
+
+def test_parser_names_missing_id_empty_table_and_required_empty_field():
+    empty_table = "<table><tr><td>馬場/跑道/</td><td>馬季</td></tr></table>"
+    empty_required = [
+        "1", "unused", "", "unused", "1200", "好", "x", "x", "x",
+        "x", "x", "x", "x", "--", "x", "--", "--",
+    ]
+
+    missing_id = hoursedata.parse_horse_html(empty_table, "https://example.test/no-id")
+    empty = hoursedata.parse_horse_html(empty_table, CAPTURED_URL)
+    malformed = hoursedata.parse_horse_html(horse_html([empty_required]), CAPTURED_URL)
+
+    assert missing_id.status == hoursedata.ParseStatus.MISSING_HORSE_ID
+    assert empty.status == hoursedata.ParseStatus.EMPTY_RESULTS
+    assert empty.diagnostics == ("results table contains no data rows",)
+    assert malformed.status == hoursedata.ParseStatus.MALFORMED_ROWS
+    assert malformed.diagnostics == ("row 2: required column is empty",)
+
+
+def test_parser_preserves_overseas_and_missing_numeric_conventions():
+    cells = [
+        "海外", "unused", "2024/01/01", "unused", "1200", "泥地",
+        "unused", "unused", "unused", "unused", "unused", "unused",
+        "unused", "--", "unused", "--", "--",
+    ]
+
+    result = hoursedata.parse_horse_html(horse_html([cells]), CAPTURED_URL)
+
+    assert result.status == hoursedata.ParseStatus.SUCCESS
+    assert result.records.tolist() == [[0, 20240101, 1200, 0, 0, 0, 0, 0]]
+
+
+def test_urlopen_fetch_path_and_debug_output(monkeypatch, tmp_path, capsys):
+    cells = [
+        "1", "unused", "2024/01/01", "unused", "1200", "好",
+        "unused", "unused", "unused", "unused", "unused", "unused",
+        "unused", "3", "unused", "123.4", "2",
+    ]
+    html = horse_html([cells]).encode("utf-8")
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self):
+            return html
+
+    monkeypatch.setattr(hoursedata, "urlopen", lambda _url, timeout: Response())
+    result = hoursedata.url_to_file(CAPTURED_URL, folder=str(tmp_path), fetch_timeout=4, debugprint=True)
+
+    assert result.status == hoursedata.ParseStatus.SUCCESS
+    assert "<table>" in capsys.readouterr().out
+
+
+def test_reget_skips_existing_file_and_handles_mid_run_cancellation(tmp_path):
+    existing = "https://example.test/HorseId=HK_2024_A001"
+    second = "https://example.test/HorseId=HK_2024_A002"
+    third = "https://example.test/HorseId=HK_2024_A003"
+    np.save(tmp_path / "2024_A001.npy", np.asarray([[1]]))
+    cancelled = threading.Event()
+    cells = [
+        "1", "unused", "2024/01/01", "unused", "1200", "好",
+        "unused", "unused", "unused", "unused", "unused", "unused",
+        "unused", "3", "unused", "123.4", "2",
+    ]
+
+    class CancellingDriver:
+        page_source = horse_html([cells])
+
+        def get(self, _url):
+            cancelled.set()
+
+        def quit(self):
+            self.closed = True
+
+    driver = CancellingDriver()
+    report = hoursedata.reget(
+        [existing, second, third],
+        0,
+        foder=str(tmp_path),
+        driver_factory=lambda: driver,
+        cancel_event=cancelled,
+    )
+
+    assert report.results[existing].status == hoursedata.ParseStatus.SKIPPED
+    assert report.results[second].status == hoursedata.ParseStatus.SUCCESS
+    assert report.results[third].status == hoursedata.ParseStatus.CANCELLED
+    assert driver.closed
+
+
+def test_driver_factory_failure_is_named_and_bounded(tmp_path):
+    url = "https://example.test/HorseId=HK_2024_A123"
+    calls = 0
+
+    def factory():
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("driver unavailable")
+
+    report = hoursedata.reget([url], 1, foder=str(tmp_path), driver_factory=factory)
+
+    assert calls == 2
+    assert not report.succeeded
+    assert report.results[url].status == hoursedata.ParseStatus.FETCH_FAILED
+    assert report.results[url].diagnostics == ("driver failure: RuntimeError: driver unavailable",)

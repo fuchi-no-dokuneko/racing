@@ -282,3 +282,185 @@ def test_offline_metadata_backfill_preserves_legacy_payload(tmp_path):
     metadata = json.loads(legacy.with_suffix(".npy.json").read_text(encoding="utf-8"))
     assert metadata["source_date"] == "2024-01-02"
     assert metadata["schema_version"] == "legacy-test-v1"
+
+
+@pytest.mark.parametrize(
+    "start, days, venues, message",
+    [
+        (date(2024, 1, 2), 0, ["ST"], "days must be positive"),
+        (date.today().replace(year=date.today().year + 1), 1, ["ST"], "future"),
+        (date(2024, 1, 2), 1, [], "venue must be ST or HV"),
+        (date(2024, 1, 2), 1, ["XX"], "venue must be ST or HV"),
+    ],
+)
+def test_collection_argument_validation(start, days, venues, message):
+    with pytest.raises(ValueError, match=message):
+        geturl.validate_collection_args(start, days, venues)
+
+
+def test_date_and_request_identity_validation():
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        geturl.parse_date("2024-02-30")
+    assert geturl.validate_collection_args(date(2024, 1, 2), 1, ["st", "ST", "hv"]) == ("ST", "HV")
+    assert geturl._request_identity(race_url(venue="XX")) == (None, None, None)
+    assert geturl._request_identity(race_url(race_number=21)) == (None, None, None)
+
+
+def test_race_parser_reports_displayed_race_mismatch():
+    parsed = geturl.parse_race_html(race_html(race_number=2), race_url(race_number=1))
+
+    assert parsed.status == geturl.RaceStatus.MALFORMED_SOURCE
+    assert parsed.diagnostics == ("displayed race number does not match source URL",)
+
+
+def test_history_link_variants():
+    assert geturl._all_history_link("https://example.test/horse") == "https://example.test/horse?Option=1"
+    assert geturl._all_history_link("https://example.test/horse?x=1") == "https://example.test/horse?x=1&Option=1"
+    assert geturl._all_history_link("https://example.test/horse?Option=3") == "https://example.test/horse?Option=3"
+
+
+def test_collect_race_reports_fetch_parse_horse_and_empty_record_failures(monkeypatch, tmp_path):
+    class BrokenDriver:
+        def get(self, _url):
+            raise TimeoutError("race timeout")
+
+    fetched = geturl.collect_race(race_url(), BrokenDriver())
+    parsed = geturl.collect_race(race_url(), RaceDriver(race_html(links=False)))
+    assert fetched.parse_result.status == geturl.RaceStatus.FETCH_FAILED
+    assert parsed.parse_result.status == geturl.RaceStatus.EMPTY_SOURCE
+
+    failure = hoursedata.HorseParseResult(hoursedata.ParseStatus.FETCH_FAILED, "2024_A001")
+    failed_report = hoursedata.CollectionReport({"one": failure}, {"one": 3})
+    monkeypatch.setattr(geturl, "reget", lambda *_args, **_kwargs: failed_report)
+    failed_horses = geturl.collect_race(race_url(), RaceDriver(race_html()), race_folder=str(tmp_path))
+    assert failed_horses.diagnostics == ("one or more horse pages failed after bounded retries",)
+
+    empty_report = hoursedata.CollectionReport(
+        {"one": hoursedata.HorseParseResult(hoursedata.ParseStatus.SKIPPED, None)}, {"one": 0}
+    )
+    monkeypatch.setattr(geturl, "reget", lambda *_args, **_kwargs: empty_report)
+    empty_horses = geturl.collect_race(race_url(), RaceDriver(race_html()), race_folder=str(tmp_path))
+    assert empty_horses.diagnostics == ("no horse records were collected",)
+
+
+def test_run_collection_validates_maximum_and_iterates_dates_and_venues(monkeypatch, tmp_path):
+    with pytest.raises(ValueError, match="between 1 and 20"):
+        geturl.run_collection(
+            date(2024, 1, 2), 1, ["ST"], horse_folder=str(tmp_path), race_folder=str(tmp_path), max_races=0
+        )
+
+    collected_urls = []
+
+    def collect(url, _driver, **_kwargs):
+        collected_urls.append(url)
+        parsed = geturl.parse_race_html(race_html(), url)
+        return geturl.RaceCollectionResult(parsed, output=tmp_path / "race.npy")
+
+    monkeypatch.setattr(geturl, "collect_race", collect)
+    driver = RaceDriver("")
+    results = geturl.run_collection(
+        date(2024, 1, 2),
+        2,
+        ["ST", "HV"],
+        horse_folder=str(tmp_path),
+        race_folder=str(tmp_path),
+        max_races=2,
+        driver_factory=lambda: driver,
+    )
+
+    assert len(results) == len(collected_urls) == 8
+    assert "RaceDate=2024/01/01" in collected_urls[-1]
+    assert "Racecourse=HV" in collected_urls[-1]
+    assert driver.quit_called
+
+
+@pytest.mark.parametrize(
+    "target,array,kwargs,message",
+    [
+        ("bad.bin", np.asarray([1]), {}, "extension"),
+        ("bad.npy", np.asarray([1]), {"status": "failed"}, "only complete"),
+        ("bad.npy", np.asarray([1]), {"source": ""}, "required"),
+        ("bad.npy", [1], {}, "non-empty"),
+    ],
+)
+def test_atomic_output_rejects_invalid_contracts(tmp_path, target, array, kwargs, message):
+    values = {"source": "fixture", "source_date": "2024-01-02", "schema_version": "test-v1"}
+    values.update(kwargs)
+    with pytest.raises(OutputValidationError, match=message):
+        atomic_save_numpy(tmp_path / target, array, **values)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [("20124", date(2024, 1, 2)), ("020124", date(2024, 1, 2)), ("2012024", date(2024, 1, 2)), ("02012024", date(2024, 1, 2))],
+)
+def test_supported_racing_date_formats(value, expected):
+    assert main.strdate_to_date(value) == expected
+
+
+def test_invalid_date_time_and_race_identity_are_named():
+    with pytest.raises(main.PipelineInputError, match="invalid racing date"):
+        main.strdate_to_date("not-a-date")
+    with pytest.raises(main.PipelineInputError, match="finishing time"):
+        main.fsecond_to_ltime(12)
+    with pytest.raises(main.PipelineInputError, match="filename"):
+        main._race_identity(Path("bad.npy"))
+    assert main.fsecond_to_ltime(11234) == 7234
+
+
+def test_horse_history_rejects_schema_missing_target_and_short_history(tmp_path):
+    malformed = tmp_path / "malformed.npy"
+    np.save(malformed, np.asarray([[1, 2, 3]]))
+    with pytest.raises(main.PipelineInputError, match="row schema"):
+        main._load_horse_history(malformed, source_date=date(2024, 1, 2), race_number=1, required_history=1)
+
+    missing_target = tmp_path / "missing.npy"
+    np.save(missing_target, np.asarray([[9, 20240101, 1200, 1, 1, 3, 2, 1234]]))
+    with pytest.raises(main.PipelineInputError, match="target race"):
+        main._load_horse_history(missing_target, source_date=date(2024, 1, 2), race_number=1, required_history=1)
+
+    short = tmp_path / "short.npy"
+    np.save(short, np.asarray([[1, 20240102, 1200, 1, 1, 3, 2, 1234]]))
+    with pytest.raises(main.PipelineInputError, match="fewer than 1"):
+        main._load_horse_history(short, source_date=date(2024, 1, 2), race_number=1, required_history=1)
+
+
+def test_transform_and_dataset_input_errors_are_reported(tmp_path):
+    horses = tmp_path / "horses"
+    races = tmp_path / "races"
+    horses.mkdir()
+    races.mkdir()
+    wrong_shape = races / "02_02012024_ST_001.npy"
+    np.save(wrong_shape, np.asarray([["A", "B", "1200"]]))
+    with pytest.raises(main.PipelineInputError, match="one-dimensional"):
+        main.transform_race(wrong_shape, horses, no_of_horses=2, required_history=1, seed=0)
+
+    np.save(wrong_shape, np.asarray(["A", "1200"]))
+    with pytest.raises(main.PipelineInputError, match="expected 2 horses"):
+        main.transform_race(wrong_shape, horses, no_of_horses=2, required_history=1, seed=0)
+
+    with pytest.raises(main.PipelineInputError, match="history must be positive"):
+        main.build_dataset(races, horses, tmp_path / "out.npy", no_of_horses=2, required_history=0)
+    with pytest.raises(main.PipelineInputError, match="folders must exist"):
+        main.build_dataset(tmp_path / "none", horses, tmp_path / "out.npy", no_of_horses=2, required_history=1)
+
+
+def test_dataset_skips_duplicate_and_invalid_races_with_custom_status_path(tmp_path):
+    races = tmp_path / "races"
+    horses = tmp_path / "horses"
+    races.mkdir()
+    horses.mkdir()
+    np.save(races / "02_02012024_ST_001.npy", np.asarray(["A", "B", "1200"]))
+    np.save(races / "03_02012024_ST_001.npy", np.asarray(["A", "B", "C", "1200"]))
+    status_path = tmp_path / "custom-status.json"
+
+    summary = main.build_dataset(
+        races, horses, tmp_path / "output.npy", no_of_horses=2, required_history=1, status_output=status_path
+    )
+
+    assert summary.status == "failed"
+    assert summary.source_files == 2
+    assert summary.skipped_races == 2
+    assert any("No such file" in diagnostic for diagnostic in summary.diagnostics)
+    assert any("duplicate race skipped" in diagnostic for diagnostic in summary.diagnostics)
+    assert status_path.exists()
