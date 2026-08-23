@@ -1,2 +1,2 @@
-繁體中文：執行最終依賴審計、完整 CI 等價檢查及真實瀏覽器 UAT；確認 Sonar 報告與遠端工作流程。
-English: Run final dependency audit, CI-equivalent checks, and real-browser UAT; verify Sonar reports and remote workflow.
+繁體中文：功能、測試及 UAT 已完成；本機 IPv4 套件下載逾時，依賴審計與 Sonar 待遠端 CI 證明。
+English: Features, tests, and UAT are complete; local IPv4 package downloads timed out, so remote CI must prove audit and Sonar.

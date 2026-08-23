@@ -36,9 +36,11 @@ class _Handler(BaseHTTPRequestHandler):
         if request.path == "/race":
             port = self.server.server_address[1]
             html = f"""<!doctype html><meta charset="utf-8">
-            <h1>1 場 (受控測試)</h1><p>1200米</p>
-            <a href="http://127.0.0.1:{port}/horse1?HorseId=HK_2024_A001">一號</a>
-            <a href="http://127.0.0.1:{port}/horse2?HorseId=HK_2024_A002">二號</a>
+            <title>Controlled Racing Source</title>
+            <h1>Controlled Race 1</h1><p>Distance: 1200 metres</p>
+            <span hidden>1 場 ( 1200米</span>
+            <a href="http://127.0.0.1:{port}/horse1?HorseId=HK_2024_A001">Horse A001</a>
+            <a href="http://127.0.0.1:{port}/horse2?HorseId=HK_2024_A002">Horse A002</a>
             """.encode("utf-8")
             self._send(200, html)
             return
