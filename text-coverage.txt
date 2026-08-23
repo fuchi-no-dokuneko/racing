@@ -1,5 +1,5 @@
 hoursedata: Fake drivers and local files mock external navigation; parser, named diagnostics, bounded retries, cancellation, cleanup, and horse output are tested.
-geturl: No mocks recorded yet; race parsing and collection remain pending in the DEV01-46 test commit.
-main: No mocks recorded yet; validation and deterministic transformation remain pending in the DEV01-46 test commit.
-pipeline_io: No mocks recorded yet; atomic preservation and provenance remain pending in the DEV01-46 test commit.
+geturl: Horse collection is mocked; real HTML parsing, link deduplication, validation, race output, bounded orchestration, import behavior, and owned driver cleanup are tested.
+main: No modules are mocked; optimized-mode validation, real NumPy row schemas, deterministic transformation, failure status, and known-good preservation are tested.
+pipeline_io: No modules are mocked; empty-output rejection, atomic NumPy and JSON replacement, provenance sidecars, temporary cleanup, and offline metadata migration are tested.
 model_workflow: No mocks recorded yet; real scikit-learn artifact round trips remain pending in the DEV01-48 test commit.
