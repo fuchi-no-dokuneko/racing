@@ -9,7 +9,8 @@ Technologies Used
 
 ## Maintained pipeline
 
-Install the pinned quality environment with `python -m pip install -r requirements-ci.txt`.
+Install the maintained runtime with `python -m pip install -r requirements.txt`, or
+the pinned quality environment with `python -m pip install -r requirements-ci.txt`.
 Collection is explicit and bounded:
 
 ```bash
@@ -24,3 +25,7 @@ python main.py --race-folder race2 --data-folder data3 --output 12_3_F.npy
 
 Each successful `.npy` has an adjacent provenance JSON file. Collection and transform
 commands also write status JSON. See `docs/data-schema.md` before offline migration.
+
+The original TensorFlow experiments remain reproducible through
+`requirements-legacy.txt`, but they are not maintained release inputs or excluded
+maintained source. The release model boundary is `model_workflow.py`.

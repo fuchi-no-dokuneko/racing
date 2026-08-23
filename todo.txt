@@ -1,2 +1,2 @@
-繁體中文：加入真實 HTML、瀏覽器及模型測試，證明 95% 覆蓋率；完成 UAT 綁定、截圖、清理及操作文件。
-English: Add real HTML, browser, and model tests proving 95% coverage; finish UAT bindings, screenshots, cleanup, and operating docs.
+繁體中文：執行最終依賴審計、完整 CI 等價檢查及真實瀏覽器 UAT；確認 Sonar 報告與遠端工作流程。
+English: Run final dependency audit, CI-equivalent checks, and real-browser UAT; verify Sonar reports and remote workflow.

@@ -190,6 +190,10 @@ def _chrome_driver():
 
     options = Options()
     options.add_argument("--headless=new")
+    options.add_argument("--disable-ipv6")
+    options.add_argument("--disable-dev-shm-usage")
+    options.add_argument("--no-sandbox")
+    options.add_argument("--window-size=1280,720")
     return webdriver.Chrome(options=options)
 
 
