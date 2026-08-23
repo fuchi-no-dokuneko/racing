@@ -64,10 +64,9 @@ def test_captured_real_html_has_expected_records_and_diagnostics():
 
     result = hoursedata.parse_horse_html(html, CAPTURED_URL)
 
-    assert result.status == hoursedata.ParseStatus.PARTIAL
+    assert result.status == hoursedata.ParseStatus.SUCCESS
     assert result.records.tolist() == EXPECTED_CAPTURED_RECORDS
-    assert result.diagnostics
-    assert all(diagnostic.startswith("row ") for diagnostic in result.diagnostics)
+    assert result.diagnostics == ()
 
 
 def test_missing_anchor_returns_named_result():
@@ -289,6 +288,7 @@ def test_driver_factory_failure_is_named_and_bounded(tmp_path):
     report = hoursedata.reget([url], 1, foder=str(tmp_path), driver_factory=factory)
 
     assert calls == 2
+    assert report.attempts[url] == 2
     assert not report.succeeded
     assert report.results[url].status == hoursedata.ParseStatus.FETCH_FAILED
     assert report.results[url].diagnostics == ("driver failure: RuntimeError: driver unavailable",)

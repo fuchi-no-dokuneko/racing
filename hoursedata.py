@@ -107,7 +107,9 @@ def parse_horse_html(html: str | bytes, source_url: str) -> HorseParseResult:
     candidate_count = 0
     for row_number, row in enumerate(table.find_all("tr"), start=1):
         cells = [cell.get_text(strip=True) for cell in row.find_all("td")]
-        if not cells or "馬季" in cells or "途程" in cells:
+        is_structural = row.find("td", colspan=True) is not None
+        has_header = any("馬季" in cell or "途程" in cell for cell in cells)
+        if not cells or not any(cells) or is_structural or has_header:
             continue
         candidate_count += 1
         try:
@@ -214,6 +216,7 @@ def reget(
 
         driver = None
         next_pending: list[str] = []
+        attempted_this_round: set[str] = set()
         try:
             driver = driver_factory()
             if hasattr(driver, "set_page_load_timeout"):
@@ -231,6 +234,7 @@ def reget(
                     )
                     continue
                 attempts[url] += 1
+                attempted_this_round.add(url)
                 result = url_to_file(url, driver=driver, folder=str(output_dir))
                 results[url] = result
                 if not result.usable and attempt < node:
@@ -238,7 +242,8 @@ def reget(
         except Exception as exc:
             for url in pending:
                 if url not in results or not results[url].usable:
-                    attempts[url] += int(attempts[url] == 0)
+                    if url not in attempted_this_round:
+                        attempts[url] += 1
                     results[url] = HorseParseResult(
                         ParseStatus.FETCH_FAILED,
                         horse_id_from_url(url),
