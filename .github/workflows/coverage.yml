@@ -1,54 +1,106 @@
-name: Coverage and SonarQube
+name: Racing quality gate
 
 on:
   push:
-    branches: [master]
+    branches: [master, "tickets/**"]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
 
 permissions:
   contents: read
 
 jobs:
-  test-and-scan:
+  test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
         with:
           python-version: "3.11"
-      - name: Install test dependencies
-        run: python -m pip install numpy beautifulsoup4 selenium tabulate prettytable pytest coverage
-      - name: Run tests with coverage
+          cache: pip
+      - name: Install pinned quality dependencies
+        run: python -m pip install -r requirements-ci.txt
+      - name: Audit pinned dependencies
+        run: python -m pip_audit -r requirements.txt
+      - name: Verify maintained coverage ownership
+        run: python scripts/verify_coverage_scope.py
+      - name: Run real unit and integration coverage
         run: |
-          python -m coverage run --source=. --omit='tests/*,test*.py,geturl.py' -m pytest -q --junitxml=test-results.xml
-          python -m coverage xml -o coverage.xml
-      - name: Verify SonarQube reports
-        run: |
+          python -m pytest -m "not live" --cov --cov-report=term-missing --cov-report=xml:coverage.xml --junitxml=test-results.xml
           test -s coverage.xml
           test -s test-results.xml
-      - name: Require SonarQube Cloud token
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        run: |
-          if [ -z "$SONAR_TOKEN" ]; then
-            echo "::error::Missing SONAR_TOKEN repository secret; coverage cannot be published."
-            exit 1
-          fi
-      - name: Run SonarQube Cloud analysis
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
-        uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6.0.0
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-      - name: Upload test reports
+      - name: Upload test evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
-          name: coverage-${{ github.run_attempt }}
+          name: test-evidence-${{ github.run_attempt }}
           path: |
             coverage.xml
             test-results.xml
           if-no-files-found: error
+
+  uat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install pinned acceptance dependencies
+        run: python -m pip install -r requirements-ci.txt
+      - name: Prove every Gherkin step is bound
+        run: python -m behave --dry-run --no-skipped
+      - name: Execute real-browser acceptance
+        run: timeout 120s python -m behave --no-capture
+      - name: Validate acceptance reports
+        run: |
+          python -m json.tool uat-output/checklist.json >/dev/null
+          python -c "import xml.etree.ElementTree as E; E.parse('uat-output/sonar-test-execution.xml')"
+          test -s uat-output/racing.png
+      - name: Upload UAT evidence
+        if: always()
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: uat-evidence-${{ github.run_attempt }}
+          path: uat-output/
+          if-no-files-found: error
+
+  sonar:
+    needs: [test, uat]
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: test-evidence-${{ github.run_attempt }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: uat-evidence-${{ github.run_attempt }}
+          path: uat-output
+      - name: Require SonarQube Cloud token
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -z "$SONAR_TOKEN" ]; then
+            echo "::error::Missing SONAR_TOKEN repository secret."
+            exit 1
+          fi
+      - name: Run SonarQube Cloud analysis
+        uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  release-gate:
+    needs: [test, uat, sonar]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm collection and model release evidence
+        run: echo "All real integration, UAT, coverage, audit, and Sonar gates passed."

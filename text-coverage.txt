@@ -1,0 +1,5 @@
+hoursedata: Fake drivers and local files mock external navigation; parser, named diagnostics, bounded retries, cancellation, cleanup, and horse output are tested.
+geturl: Horse collection is mocked only for failure isolation; real HTML, real-browser collection, link deduplication, validation, output, orchestration, imports, and cleanup are tested.
+main: No modules are mocked; optimized-mode validation, real NumPy row schemas, deterministic transformation, failure status, and known-good preservation are tested.
+pipeline_io: No modules are mocked; empty-output rejection, atomic NumPy and JSON replacement, provenance sidecars, temporary cleanup, and offline metadata migration are tested.
+model_workflow: No modules are mocked; real NumPy conversion, scikit-learn training, joblib round trips, deterministic prediction, and invalid artifacts are tested.
